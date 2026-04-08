@@ -238,8 +238,9 @@ hr { border-color: #EDE8DA; }
 def get_connection():
     token = _get_secret("MOTHERDUCK_TOKEN")
     if token:
-        os.environ["motherduck_token"] = token
-        return duckdb.connect("md:cafe")
+        # Use inline token in connection string — most compatible approach
+        con = duckdb.connect(f"md:cafe?motherduck_token={token}")
+        return con
     return duckdb.connect(LOCAL_DB, read_only=True)
 
 
