@@ -239,7 +239,7 @@ def get_connection():
     token = _get_secret("MOTHERDUCK_TOKEN")
     if token:
         os.environ["motherduck_token"] = token
-        return duckdb.connect("md:cafe", read_only=True)
+        return duckdb.connect("md:cafe")
     return duckdb.connect(LOCAL_DB, read_only=True)
 
 
