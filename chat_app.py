@@ -27,6 +27,39 @@ st.set_page_config(
     layout="wide",
 )
 
+# ── Password gate ─────────────────────────────────────────────────────────────
+def check_password():
+    correct = _get_secret("APP_PASSWORD")
+    if not correct:
+        return True  # no password set → open (local dev)
+
+    if st.session_state.get("authenticated"):
+        return True
+
+    with st.container():
+        col1, col2, col3 = st.columns([1, 1, 1])
+        with col2:
+            if os.path.exists(LOGO_PATH):
+                st.image(LOGO_PATH, width=200)
+            st.markdown("### Welcome to Fiori Artisanal")
+            pwd = st.text_input("Password", type="password", key="pwd_input")
+            if st.button("Enter", use_container_width=False):
+                if pwd == correct:
+                    st.session_state.authenticated = True
+                    st.rerun()
+                else:
+                    st.error("Incorrect password")
+    return False
+
+def _get_secret(key: str):
+    try:
+        return st.secrets[key]
+    except Exception:
+        return os.environ.get(key)
+
+if not check_password():
+    st.stop()
+
 # ── Brand CSS ─────────────────────────────────────────────────────────────────
 # Palette from logo: golden yellow #F2C94C, leaf green #6B9E4E, cream #FFFBF0, black #1A1A1A
 st.markdown("""
@@ -200,20 +233,13 @@ hr { border-color: #EDE8DA; }
 """, unsafe_allow_html=True)
 
 
-# ── Helpers ──────────────────────────────────────────────────────────────────
-def _get_secret(key: str):
-    try:
-        return st.secrets[key]
-    except Exception:
-        return os.environ.get(key)
-
-
 # ── Database connection ──────────────────────────────────────────────────────
 @st.cache_resource
 def get_connection():
     token = _get_secret("MOTHERDUCK_TOKEN")
     if token:
-        return duckdb.connect(f"md:cafe?motherduck_token={token}", read_only=True)
+        os.environ["motherduck_token"] = token
+        return duckdb.connect("md:cafe", read_only=True)
     return duckdb.connect(LOCAL_DB, read_only=True)
 
 
