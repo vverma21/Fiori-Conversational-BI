@@ -1,0 +1,26 @@
+# Secrets — never commit
+.streamlit/secrets.toml
+.env
+
+# Local database
+cafe.duckdb
+cafe.duckdb.wal
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.python-version
+
+# dbt
+dbt_project/target/
+dbt_project/logs/
+dbt_project/dbt_packages/
+
+# Excel output
+*.xlsx
+
+# OS
+.DS_Store
+Thumbs.db

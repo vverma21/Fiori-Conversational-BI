@@ -1,0 +1,7 @@
+fiori_cafe:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('CAFE_DB_PATH', '../cafe.duckdb') }}"
+      threads: 4

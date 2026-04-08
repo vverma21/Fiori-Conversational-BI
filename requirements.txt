@@ -1,0 +1,6 @@
+duckdb==1.2.2
+openai>=2.0.0
+streamlit>=1.56.0
+pandas
+tabulate
+python-dotenv
