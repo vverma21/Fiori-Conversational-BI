@@ -1,4 +1,4 @@
-duckdb==1.2.2
+duckdb==1.5.1
 duckdb-engine
 openai>=2.0.0
 streamlit>=1.56.0
