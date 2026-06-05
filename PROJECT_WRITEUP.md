@@ -358,3 +358,182 @@ These are suggested bullet points you can use directly:
 
 **"How would you scale this?"**
 > "The architecture already mirrors a proper modern data stack — you'd swap DuckDB for BigQuery or Snowflake, replace the Python ingestion script with Airbyte or Fivetran, keep dbt as-is since it's cloud-agnostic, and swap openpyxl for Looker, Metabase, or a Streamlit app. The dbt SQL models wouldn't change at all. The biggest change would be moving from file-based exports to a live API connection with the POS system."
+
+---
+
+## 14. Conversational BI Layer — Streamlit + OpenAI (`chat_app.py`)
+
+### Overview
+
+After completing the pipeline and dashboard, the project was extended with a **natural language query interface** — allowing the café owner to ask plain English questions about their data and receive data-backed answers in real time, without writing SQL.
+
+**Live URL:** `fiori-datachat.streamlit.app`
+**Stack:** Streamlit · OpenAI GPT-4o · DuckDB · MotherDuck
+
+---
+
+### Architecture
+
+```
+Café Owner (Browser)
+        │
+        ▼
+┌─────────────────────────┐
+│   Streamlit Cloud       │  ← Hosts the web app (free tier)
+│   chat_app.py           │
+│                         │
+│  Password gate          │  ← Simple shared-secret auth
+│  Model selector         │  ← Live model list from OpenAI API
+│  Chat UI                │  ← st.chat_input / st.chat_message
+│                         │
+│  Agentic loop ──────────┼──► OpenAI GPT-4o (tool use)
+│                         │           │
+│  execute_query() ◄──────┼───────────┘
+│         │               │
+└─────────┼───────────────┘
+          │
+          ▼
+   MotherDuck (cloud DuckDB)
+   md:cafe  ←  mirrored from local cafe.duckdb
+```
+
+**Data flow:**
+1. User types a question in plain English
+2. GPT-4o decides what SQL is needed and calls the `query_database` tool
+3. The tool runs the SQL against MotherDuck (cloud-hosted DuckDB)
+4. Results are returned to GPT-4o as a markdown table
+5. GPT-4o formats a plain English response with the numbers
+6. The SQL and result table are shown in a collapsible expander
+
+---
+
+### Key Technical Decisions
+
+**Why OpenAI tool use (function calling) instead of a simple prompt?**
+
+A naive approach would paste the user question + schema into a prompt and ask GPT to generate SQL, then run it. The problem: GPT might hallucinate table names, the SQL might fail, and there's no retry mechanism. Tool use (agentic loop) is more robust:
+
+```
+while stop_reason == "tool_calls":
+    sql, explanation = extract tool call from response
+    result = execute_query(sql)
+    feed result back as tool_result message
+    call GPT again with updated context
+```
+
+If the SQL fails, the error is fed back to GPT which can correct and retry — without any manual intervention. The loop continues until GPT returns `stop_reason == "end_turn"` with a natural language answer.
+
+**Dynamic schema injection:**
+
+Rather than hardcoding table definitions, the schema is read from `information_schema.columns` at startup:
+
+```python
+@st.cache_resource
+def build_schema_context() -> str:
+    df = con.execute("""
+        SELECT table_name, column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = 'main'
+          AND table_name NOT LIKE '%raw%'
+        ORDER BY table_name, ordinal_position
+    """).df()
+```
+
+This means: add a new dbt mart model → push to MotherDuck → it automatically appears in the LLM's context with zero code changes. The schema is self-documenting and self-updating.
+
+**Live model selector:**
+
+The model dropdown fetches available GPT models directly from the OpenAI API at startup (`client.models.list()`), filtered to chat-capable models only. The café owner can pick between GPT-4o (best quality), GPT-4o-mini (faster), or any newer model released since this was written — without any code changes.
+
+**Conversation memory:**
+
+Full conversation history is passed to the API on each turn, enabling follow-up questions:
+
+```
+"What was our best month?" → March 2026 (Rs 5,31,000)
+"How does that compare to the same month last year?" → GPT queries again with context
+```
+
+The history is stored in `st.session_state.messages` — Streamlit's native state that persists across rerenders but resets on page refresh.
+
+---
+
+### Data Migration (`push_to_motherduck.py`)
+
+The local `cafe.duckdb` was migrated to MotherDuck cloud in one script:
+
+```python
+local = duckdb.connect(DB_PATH, read_only=True)
+for schema, table in TABLES:
+    df = local.execute(f"SELECT * FROM {schema}.{table}").df()
+    frames[key] = df
+
+md = duckdb.connect(f"md:?motherduck_token={token}")
+md.execute("CREATE DATABASE IF NOT EXISTS cafe")
+for schema, table in TABLES:
+    md.execute(f"CREATE TABLE {schema}.{table} AS SELECT * FROM df")
+```
+
+The script reads all tables into pandas DataFrames first (to avoid DuckDB file lock conflicts), then pushes them to MotherDuck. 8 tables, ~15,000 rows, completes in under 10 seconds.
+
+---
+
+### Authentication
+
+A lightweight shared-secret password gate runs before any UI is rendered:
+
+```python
+def check_password():
+    correct = _get_secret("APP_PASSWORD")
+    if st.session_state.get("authenticated"):
+        return True
+    pwd = st.text_input("Password", type="password")
+    if st.button("Enter"):
+        if pwd == correct:
+            st.session_state.authenticated = True
+            st.rerun()
+```
+
+The password is stored in Streamlit Cloud's secrets manager (not in the repository). The app is a private link shared directly with the café owner — no public indexing.
+
+---
+
+### Brand Design
+
+The UI is styled to match the Fiori Artisanal brand identity extracted from the café logo:
+
+| Element | Value |
+|---------|-------|
+| Background | Warm cream `#FFFBF0` |
+| Sidebar | Black `#1A1A1A` |
+| Primary accent | Golden yellow `#F2C94C` |
+| Secondary accent | Leaf green `#6B9E4E` |
+| Heading font | Playfair Display (serif — matches logo aesthetic) |
+| Body font | Inter |
+
+Custom CSS is injected via `st.markdown(unsafe_allow_html=True)`. The `.streamlit/config.toml` forces light theme base to prevent Streamlit's dark mode from overriding the palette.
+
+---
+
+### CV Bullet Points (Streamlit / Chat Layer)
+
+> **Built a conversational BI interface** on top of a restaurant analytics pipeline — allowing non-technical café owners to query 10 months of sales data in plain English, powered by OpenAI GPT-4o function calling and DuckDB, deployed on Streamlit Cloud.
+
+> **Implemented an agentic SQL generation loop** using OpenAI tool use — GPT-4o generates DuckDB SQL, executes it against a cloud database, feeds results back into context, and retries on error, producing a natural language answer with zero manual SQL.
+
+> **Designed a self-updating schema injection system** — the LLM's context is built from `information_schema` at runtime, so new data models automatically appear in the AI's knowledge without code changes.
+
+> **Deployed a full-stack data product** — local DuckDB pipeline → MotherDuck cloud migration → Streamlit Cloud hosting → brand-styled UI with password auth — accessible via a shareable URL with no installation required.
+
+---
+
+### Interview Talking Points (Chat Layer)
+
+**"How does the text-to-SQL work?"**
+> "I use OpenAI's function calling (tool use) rather than a simple prompt-and-parse approach. The LLM is given a `query_database` tool with a JSON schema. When the user asks a question, GPT decides what SQL is needed, calls the tool, gets back the result as a markdown table, and then writes a natural language answer. If the SQL fails, the error is fed back into the conversation and GPT corrects itself — it's a self-healing loop. The key insight is that tool use is more reliable than asking the LLM to output SQL directly, because it keeps the response and the execution separate."
+
+**"Why DuckDB and MotherDuck rather than Postgres or BigQuery?"**
+> "DuckDB is an in-process OLAP engine — the same engine that runs locally runs in the cloud with MotherDuck. There's zero schema migration, no ORM, no connection pool — you attach to the same `.duckdb` file format and query it with identical SQL. For a small café dataset (15,000 rows), DuckDB returns results in milliseconds. MotherDuck's free tier was sufficient, and the architecture could scale to BigQuery by changing one connection string. It's the right tool at this data volume."
+
+**"How did you handle the LLM knowing your schema?"**
+> "Dynamically — at startup the app queries `information_schema.columns` and builds a description of every mart and staging table with their column names and types. This gets injected into the system prompt. The advantage is it's always in sync: add a new dbt model, push to MotherDuck, and the LLM automatically knows about it on next app load. No hardcoded schema strings, no manual maintenance."

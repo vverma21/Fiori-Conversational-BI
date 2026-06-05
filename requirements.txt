@@ -5,3 +5,4 @@ streamlit>=1.56.0
 pandas
 tabulate
 python-dotenv
+duckduckgo-search>=6.0.0
